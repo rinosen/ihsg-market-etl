@@ -1,0 +1,2 @@
+# Silver / Gold Layer (Curated Database)
+# The local SQLite database (`ihsg_market.db`) is created here on first pipeline run.

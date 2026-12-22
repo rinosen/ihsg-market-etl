@@ -1,0 +1,99 @@
+# =============================================================================
+# Automated IHSG Market Data ETL & Volume Anomaly Screener — Configuration
+# =============================================================================
+# Centralizing business parameters (watchlist, DQ thresholds, anomaly rules)
+# in YAML separates configuration from code. You can add/remove .JK tickers or
+# tune Z-score thresholds here without touching any Python or SQL source files.
+
+project:
+  name: "Automated IHSG Market Data ETL & Volume Anomaly Screener"
+  exchange: "IDX"
+  currency: "IDR"
+  timezone: "Asia/Jakarta"
+
+paths:
+  raw_data_dir: "data/raw"
+  database_path: "data/processed/ihsg_market.db"
+  sql_dir: "sql"
+
+extraction:
+  # Default historical window when running `--mode backfill` (calendar days).
+  # 365 calendar days yields ~240 IDX trading days (after weekends & holidays),
+  # giving plenty of history beyond the 20-trading-day rolling baseline warmup.
+  backfill_days: 365
+
+  # When running `--mode incremental`, re-fetch this many calendar days before
+  # the latest stored trade_date for each ticker.
+  # WHY: Upstream feeds occasionally restate recent volume/prices or retroactively
+  # adjust `adj_close` after dividends/splits. Because our DB load uses an
+  # idempotent UPSERT, overlapping dates safely refresh without creating duplicates.
+  incremental_overlap_days: 5
+
+  # Short pause (seconds) between ticker API calls to stay polite to public endpoints.
+  request_delay_seconds: 0.5
+
+data_quality:
+  # Single-day absolute return threshold for flagging potential data glitches or
+  # extreme market shocks. On IDX, regular Auto Rejection (ARA/ARB) caps range
+  # from 20% to 35% depending on price tier; moves >= 25% without a stock split
+  # deserve explicit review in data_quality_logs.
+  extreme_daily_return_pct: 25.0
+
+  # Maximum ratio of missing peer-trading days before escalating severity.
+  # Ticker-specific gaps (where other IDX stocks traded) always emit a WARNING.
+  max_allowed_ticker_gap_days: 3
+
+anomaly_detection:
+  # Minimum number of prior trading days required before calculating Z-scores.
+  # Using 20 trading days (~1 full calendar month on IDX) prevents noisy signals
+  # during the early warmup period of a ticker's history.
+  min_baseline_days: 20
+
+  # Volume Z-score threshold: how many standard deviations above the 20-day
+  # rolling mean volume a day must reach to be flagged as unusual volume.
+  volume_zscore_threshold: 2.0
+
+  # Minimum volume multiple (today's volume / 20-day rolling avg volume).
+  # Combining Z-score AND ratio avoids false alarms on ultra-stable low-variance stocks.
+  volume_ratio_threshold: 2.0
+
+  # Price return Z-score threshold for flagging extreme directional shocks.
+  price_zscore_threshold: 2.5
+
+  # Minimum absolute daily return (%) required alongside a volume spike to
+  # classify the move as directional (breakout vs selloff) rather than neutral.
+  breakout_return_pct: 2.0
+
+# Liquid IDX (IHSG) watchlist — Yahoo Finance uses the `.JK` suffix for Jakarta Stock Exchange.
+# Feel free to add any other IDX ticker (e.g., BBCA.JK, ANTM.JK, INDF.JK, KLBF.JK, PGAS.JK).
+watchlist:
+  - ticker: "BBCA.JK"
+    company_name: "Bank Central Asia Tbk"
+    sector: "Financials"
+  - ticker: "BBRI.JK"
+    company_name: "Bank Rakyat Indonesia (Persero) Tbk"
+    sector: "Financials"
+  - ticker: "BMRI.JK"
+    company_name: "Bank Mandiri (Persero) Tbk"
+    sector: "Financials"
+  - ticker: "BBNI.JK"
+    company_name: "Bank Negara Indonesia (Persero) Tbk"
+    sector: "Financials"
+  - ticker: "TLKM.JK"
+    company_name: "Telkom Indonesia (Persero) Tbk"
+    sector: "Telecommunications"
+  - ticker: "ASII.JK"
+    company_name: "Astra International Tbk"
+    sector: "Industrials"
+  - ticker: "ICBP.JK"
+    company_name: "Indofood CBP Sukses Makmur Tbk"
+    sector: "Consumer Staples"
+  - ticker: "ADRO.JK"
+    company_name: "Alamtri Resources Indonesia Tbk"
+    sector: "Energy"
+  - ticker: "UNTR.JK"
+    company_name: "United Tractors Tbk"
+    sector: "Industrials"
+  - ticker: "GOTO.JK"
+    company_name: "GoTo Gojek Tokopedia Tbk"
+    sector: "Technology"

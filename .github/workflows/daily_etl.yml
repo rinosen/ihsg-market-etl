@@ -1,0 +1,82 @@
+# =============================================================================
+# GitHub Actions: Automated Daily IHSG Market Data ETL
+# =============================================================================
+# Schedule explanation:
+#   - IDX (BEI) regular market closes at 16:00 WIB (post-closing ~16:15 WIB).
+#   - Yahoo Finance typically finalizes daily IDX candles by ~17:00-17:30 WIB.
+#   - 17:30 WIB (UTC+7) == 10:30 UTC, Monday through Friday (`30 10 * * 1-5`).
+#
+# Important Architecture Note (Ephemeral Runners):
+#   GitHub Actions runners start with a fresh filesystem on every run.
+#   - In SQLite mode, this workflow runs `--mode backfill` (or downloads a
+#     persisted DB) and uploads the resulting SQLite DB + raw JSON snapshot as
+#     a build artifact so you can inspect every daily run.
+#   - Once you upgrade to a hosted PostgreSQL database (e.g., Neon or Supabase),
+#     simply pass `DATABASE_URL` via GitHub Secrets and switch the default
+#     schedule to `--mode incremental`!
+# =============================================================================
+
+name: Daily IHSG Market Data ETL
+
+on:
+  schedule:
+    # 10:30 UTC == 17:30 WIB (Mon-Fri, after IDX market close)
+    - cron: "30 10 * * 1-5"
+
+  # Allows manual one-click execution from the GitHub Actions tab
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Pipeline execution mode"
+        required: true
+        default: "backfill"
+        type: choice
+        options:
+          - backfill
+          - incremental
+      days:
+        description: "Backfill lookback window in calendar days"
+        required: false
+        default: "365"
+        type: string
+
+jobs:
+  run-ihsg-etl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run offline unit tests (DQ rules, idempotency, SQL window math)
+        run: pytest -v
+
+      - name: Run IHSG ETL pipeline
+        run: |
+          MODE="${{ github.event.inputs.mode || 'backfill' }}"
+          DAYS="${{ github.event.inputs.days || '365' }}"
+          python -m src.run_pipeline --mode "$MODE" --days "$DAYS"
+
+      - name: Preview latest SQL anomalies in job log
+        run: python -m src.db --preview-anomalies --limit 20
+
+      - name: Upload SQLite database & Bronze JSON snapshot as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ihsg-etl-output-${{ github.run_number }}
+          path: |
+            data/processed/ihsg_market.db
+            data/raw/
+          retention-days: 14
